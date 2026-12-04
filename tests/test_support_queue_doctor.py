@@ -627,6 +627,53 @@ class TestOutputAndCli(unittest.TestCase):
         self.assertEqual(report["age_buckets"]["0-24h"], 3)
         self.assertEqual(len(report["per_agent"]), 3)
 
+    def test_priority_column_summary(self):
+        with_priority = (
+            "id,status,agent,channel,priority,created_at,"
+            "first_response_at,last_activity_at,resolved_at\n"
+            "Q-1,open,Ana,email,urgent,2026-11-12 09:00,"
+            "2026-11-12 10:00,2026-11-16 09:00,\n"
+            "Q-2,open,Ana,email,urgent,2026-11-16 09:00,"
+            "2026-11-16 10:00,2026-11-16 11:00,\n"
+            "Q-3,open,Ben,chat,low,2026-11-11 09:00,"
+            "2026-11-11 10:00,2026-11-16 09:00,\n"
+            "Q-4,open,Ben,chat,,2026-11-16 12:00,"
+            "2026-11-16 13:00,2026-11-16 14:00,\n"
+            "Q-5,solved,Ana,email,urgent,2026-11-10 09:00,"
+            "2026-11-10 10:00,2026-11-11 09:00,2026-11-11 09:00\n"
+        )
+        text, code = self.run_main(
+            with_priority, ["--as-of", "2026-11-17"])
+        self.assertEqual(code, 0)
+        self.assertIn("Per-priority summary:", text)
+        self.assertRegex(text, r"\(no priority\)\s+1\s+0")
+        self.assertRegex(text, r"low\s+1\s+1")
+        self.assertRegex(text, r"urgent\s+2\s+1")
+
+        json_text, code = self.run_main(
+            with_priority, ["--as-of", "2026-11-17", "--json"])
+        self.assertEqual(code, 0)
+        report = json.loads(json_text)
+        self.assertEqual(
+            report["per_priority"],
+            [
+                {"priority": "(no priority)", "open": 1, "old": 0},
+                {"priority": "low", "open": 1, "old": 1},
+                {"priority": "urgent", "open": 2, "old": 1},
+            ],
+        )
+
+        no_priority_path = os.path.join(EXAMPLES, "queue.csv")
+        plain_buf = io.StringIO()
+        with redirect_stdout(plain_buf):
+            sqd.main([no_priority_path, "--as-of", "2026-11-17"])
+        self.assertNotIn("Per-priority summary:", plain_buf.getvalue())
+
+        plain_json_buf = io.StringIO()
+        with redirect_stdout(plain_json_buf):
+            sqd.main([no_priority_path, "--as-of", "2026-11-17", "--json"])
+        self.assertNotIn("per_priority", json.loads(plain_json_buf.getvalue()))
+
     def test_out_writes_file(self):
         path = os.path.join(EXAMPLES, "clean.csv")
         out = tempfile.NamedTemporaryFile(
