@@ -167,6 +167,7 @@ def parse_csv(path, as_of):
                      "last_update_at", "updated_at"))
         resolved_column = find_column(
             header, ("resolved_at", "resolved", "solved_at"))
+        priority_column = find_column(header, ("priority",))
         seen_ids = set()
         for line_number, row in enumerate(reader, start=2):
             if not row or all(not cell.strip() for cell in row):
@@ -192,6 +193,8 @@ def parse_csv(path, as_of):
                                 if agent_column else ""),
                       "channel": (cells[channel_column]
                                   if channel_column else ""),
+                      "priority": (cells[priority_column]
+                                   if priority_column else None),
                       "created_at": None,
                       "first_response_at": None,
                       "last_activity_at": None,
@@ -460,29 +463,52 @@ def summarize(tickets, findings, as_of,
             row["breaches"] += 1
     channels = sorted(per_channel.values(),
                       key=lambda item: item["channel"])
+    has_priority = any(
+        ticket.get("priority") is not None for ticket in tickets)
+    priorities = None
+    if has_priority:
+        per_priority = {}
+        for ticket in open_tickets:
+            priority = ticket["priority"] or "(no priority)"
+            row = per_priority.setdefault(priority, {
+                "priority": priority, "open": 0, "old": 0})
+            row["open"] += 1
+            created = ticket["created_at"]
+            if created is None:
+                continue
+            age = hours_between(created, as_of)
+            if age < 0:
+                continue
+            if age > old_hours:
+                row["old"] += 1
+        priorities = sorted(per_priority.values(),
+                            key=lambda item: item["priority"])
     total = len(tickets)
-    return {"tickets": total,
-            "open": len(open_tickets),
-            "findings": len(findings),
-            "errors": errors,
-            "warnings": warnings,
-            "old": rule_counts.get("old-ticket", 0),
-            "unassigned_old": rule_counts.get(
-                "unassigned-old-ticket", 0),
-            "stuck_pending": rule_counts.get(
-                "stuck-pending-ticket", 0),
-            "stuck_on_hold": rule_counts.get(
-                "stuck-on-hold-ticket", 0),
-            "first_response_breaches": rule_counts.get(
-                "first-response-breach", 0),
-            "stale": rule_counts.get("stale-ticket", 0),
-            "overloaded_agents": rule_counts.get(
-                "agent-overload", 0),
-            "age_buckets": buckets,
-            "avg_age_hours": round(sum(ages) / len(ages), 1)
-            if ages else None,
-            "per_agent": agents,
-            "per_channel": channels}
+    summary = {"tickets": total,
+               "open": len(open_tickets),
+               "findings": len(findings),
+               "errors": errors,
+               "warnings": warnings,
+               "old": rule_counts.get("old-ticket", 0),
+               "unassigned_old": rule_counts.get(
+                   "unassigned-old-ticket", 0),
+               "stuck_pending": rule_counts.get(
+                   "stuck-pending-ticket", 0),
+               "stuck_on_hold": rule_counts.get(
+                   "stuck-on-hold-ticket", 0),
+               "first_response_breaches": rule_counts.get(
+                   "first-response-breach", 0),
+               "stale": rule_counts.get("stale-ticket", 0),
+               "overloaded_agents": rule_counts.get(
+                   "agent-overload", 0),
+               "age_buckets": buckets,
+               "avg_age_hours": round(sum(ages) / len(ages), 1)
+               if ages else None,
+               "per_agent": agents,
+               "per_channel": channels}
+    if priorities is not None:
+        summary["per_priority"] = priorities
+    return summary
 
 
 def oldest_open(tickets, as_of, limit=5):
@@ -546,6 +572,25 @@ def render_text(tickets, findings, summary, oldest=None):
         lines.append("%-12s %5d %4d %6d %9s"
                      % (row["agent"], row["open"], row["old"],
                         row["stale"], avg))
+    top_old = sorted(
+        (row for row in summary["per_agent"]
+         if row["agent"] != "(unassigned)" and row["old"] > 0),
+        key=lambda row: (
+            -row["old"],
+            -(row["avg_age_hours"]
+              if row["avg_age_hours"] is not None else -1.0),
+            row["agent"],
+        ),
+    )[:3]
+    if top_old:
+        lines.append("")
+        lines.append("Agents with most old tickets:")
+        lines.append("%-12s %4s %9s" % ("agent", "old", "avg hours"))
+        for row in top_old:
+            avg = ("%.1f" % row["avg_age_hours"]
+                   if row["avg_age_hours"] is not None else "-")
+            lines.append("%-12s %4d %9s"
+                         % (row["agent"], row["old"], avg))
     lines.append("")
     lines.append("Per-channel summary:")
     lines.append("%-12s %5s %4s %9s"
@@ -554,6 +599,13 @@ def render_text(tickets, findings, summary, oldest=None):
         lines.append("%-12s %5d %4d %9d"
                      % (row["channel"], row["open"], row["old"],
                         row["breaches"]))
+    if "per_priority" in summary:
+        lines.append("")
+        lines.append("Per-priority summary:")
+        lines.append("%-14s %5s %4s" % ("priority", "open", "old"))
+        for row in summary["per_priority"]:
+            lines.append("%-14s %5d %4d"
+                         % (row["priority"], row["open"], row["old"]))
     if oldest is not None:
         lines.append("")
         lines.append("Oldest open tickets:")

@@ -118,7 +118,8 @@ The summary reports the old, unassigned old, stuck
 pending, stuck on hold, first-response breach, stale, and
 overloaded agent counts, age buckets (0-24h, 24-72h,
 72h-7d, 7d+), the average age of open tickets, and
-per-agent and per-channel tables. The text report ends
+per-agent, per-channel, and (when a `priority` column is
+present) per-priority tables. The text report ends
 with the five oldest open tickets (ticket id, agent, age in
 hours, status), oldest first, so the queue can be worked
 oldest first; tickets with no usable created date are
@@ -333,8 +334,10 @@ The first-response target is 24 hours, fixed and documented here.
   touched still goes stale.
 * A blank line in the file is skipped silently. A ticket
   with no agent is grouped under `(unassigned)` in the
-  per-agent table, and a ticket with no channel under
-  `(no channel)`.
+  per-agent table, a ticket with no channel under
+  `(no channel)`, and a ticket with an empty `priority` cell
+  under `(no priority)`. When no `priority` column is present,
+  no per-priority breakdown is shown.
 * `--as-of` makes runs reproducible: without it, the
   future-timestamp check compares against the current time.
 
